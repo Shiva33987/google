@@ -1,0 +1,203 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MANAGER
+  AGENT
+  VIEWER
+}
+
+enum ReviewStatus {
+  NEW
+  DRAFTED
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  PUBLISHED
+  FAILED
+}
+
+enum ReplySource {
+  AI
+  HUMAN
+}
+
+enum ReplyStatus {
+  DRAFT
+  APPROVED
+  PUBLISHED
+  FAILED
+}
+
+enum OAuthProvider {
+  GOOGLE
+}
+
+model Tenant {
+  id          String           @id @default(uuid())
+  name        String
+  slug        String           @unique
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  memberships Membership[]
+  locations   Location[]
+  reviews     Review[]
+  replies     ReviewReply[]
+  templates   PromptTemplate[]
+  oauth       OAuthAccount[]
+  auditLogs   AuditLog[]
+}
+
+model User {
+  id          String        @id @default(uuid())
+  email       String        @unique
+  fullName    String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  memberships Membership[]
+  approvals   ReviewReply[] @relation("Approver")
+  oauth       OAuthAccount[]
+  auditLogs   AuditLog[]
+}
+
+model Membership {
+  id        String         @id @default(uuid())
+  role      MembershipRole @default(AGENT)
+  createdAt DateTime       @default(now())
+  tenantId  String
+  userId    String
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([tenantId, role])
+}
+
+model Location {
+  id               String    @id @default(uuid())
+  tenantId         String
+  googleLocationId String
+  name             String
+  address          String?
+  autoReplyEnabled Boolean   @default(false)
+  tone             String    @default("Professional and empathetic")
+  maxReplyWords    Int       @default(120)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reviews Review[]
+
+  @@unique([tenantId, googleLocationId])
+  @@index([tenantId, name])
+}
+
+model Review {
+  id                 String       @id @default(uuid())
+  tenantId           String
+  locationId         String
+  googleReviewId     String
+  reviewerName       String?
+  reviewerLanguage   String?
+  rating             Int
+  comment            String
+  status             ReviewStatus @default(NEW)
+  sentimentScore     Float?
+  moderationRequired Boolean      @default(true)
+  moderationPassed   Boolean?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  repliedAt          DateTime?
+
+  tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  location Location      @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  replies  ReviewReply[]
+
+  @@unique([tenantId, googleReviewId])
+  @@index([tenantId, locationId, status])
+  @@index([createdAt])
+}
+
+model ReviewReply {
+  id              String      @id @default(uuid())
+  tenantId        String
+  reviewId        String
+  source          ReplySource
+  status          ReplyStatus @default(DRAFT)
+  content         String
+  provider        String?
+  model           String?
+  moderationScore Float?
+  approvedById    String?
+  approvedAt      DateTime?
+  publishedAt     DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  review     Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  approvedBy User?  @relation("Approver", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, reviewId, status])
+}
+
+model PromptTemplate {
+  id           String   @id @default(uuid())
+  tenantId     String
+  name         String
+  isDefault    Boolean  @default(false)
+  systemPrompt String
+  userPrompt   String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, name])
+  @@index([tenantId, isDefault])
+}
+
+model OAuthAccount {
+  id                String        @id @default(uuid())
+  tenantId          String
+  userId            String
+  provider          OAuthProvider
+  providerAccountId String
+  accessToken       String
+  refreshToken      String
+  expiresAt         DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([tenantId, provider])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  tenantId   String
+  userId     String?
+  actorType  String
+  action     String
+  entityType String
+  entityId   String
+  meta       Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, action, createdAt])
+}
+
